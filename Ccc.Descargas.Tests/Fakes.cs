@@ -214,6 +214,31 @@ internal sealed class BitacoraFake(bool falla = false) : IBitacoraDescargas
 
     public List<(string ClientId, HuecoDescarga Hueco)> Huecos { get; } = [];
 
+    // misma regla que @OPCION 10
+    public Task<DescarteAtraso> DescartarAtrasoAsync(string clientId, DateTime desde, CancellationToken cancellationToken)
+    {
+        var llave = (clientId, TipoDescarga.Llamadas);
+        DateTime? antes = null;
+        if (Avance.TryGetValue(llave, out var actual) && actual.DescargadoHasta < desde)
+        {
+            antes = actual.DescargadoHasta;
+            Avance[llave] = actual with { DescargadoHasta = desde };
+        }
+
+        var borrados = Huecos.RemoveAll(h => h.ClientId == clientId && h.Hueco.Hasta <= desde);
+        var recortados = 0;
+        for (var i = 0; i < Huecos.Count; i++)
+        {
+            if (Huecos[i].ClientId == clientId && Huecos[i].Hueco.Desde < desde)
+            {
+                Huecos[i] = (clientId, Huecos[i].Hueco with { Desde = desde });
+                recortados++;
+            }
+        }
+
+        return Task.FromResult(new DescarteAtraso(desde, antes, borrados, recortados));
+    }
+
     // misma regla que @OPCION 7
     public Task<bool> SaltarAsync(string clientId, DateTime desde, DateTime hasta, int? tamanoTramoSegundos, CancellationToken cancellationToken)
     {
@@ -278,7 +303,13 @@ internal sealed class ReporteFake : IReporteDescargas
         return Task.CompletedTask;
     }
 
-    public Task EscribirAvisoAsync(string? clientId, string mensaje, CancellationToken cancellationToken) => Task.CompletedTask;
+    public List<(string? ClientId, string Mensaje)> Avisos { get; } = [];
+
+    public Task EscribirAvisoAsync(string? clientId, string mensaje, CancellationToken cancellationToken)
+    {
+        Avisos.Add((clientId, mensaje));
+        return Task.CompletedTask;
+    }
 }
 
 // reloj fijo

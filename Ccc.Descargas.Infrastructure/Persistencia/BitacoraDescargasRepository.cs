@@ -7,7 +7,7 @@ using static Ccc.Descargas.Infrastructure.Persistencia.ProcedimientoCuenta;
 
 namespace Ccc.Descargas.Infrastructure.Persistencia;
 
-// bitácora y avance: @OPCION 4 registra, 5 avance, 6 resumen
+// bitácora y avance: @OPCION 4 registra, 5 avance, 6 resumen, 7 saltar, 8 huecos, 9 tramos en vivo, 10 descartar atraso
 internal sealed class BitacoraDescargasRepository(IOptions<BaseDatosOptions> options) : IBitacoraDescargas
 {
     public Task RegistrarAsync(RegistroTramo r, bool moverAvance, CancellationToken cancellationToken) =>
@@ -53,6 +53,14 @@ internal sealed class BitacoraDescargasRepository(IOptions<BaseDatosOptions> opt
 
             return huecos;
         }, cancellationToken);
+
+    public Task<DescarteAtraso> DescartarAtrasoAsync(string clientId, DateTime desde, CancellationToken cancellationToken) =>
+        EjecutarAsync(options.Value, Tabla(clientId), DescartarAtraso,
+            p => p.Add("@Desde", SqlDbType.DateTime2).Value = desde,
+            async (lector, ct) => await lector.ReadAsync(ct)
+                ? new DescarteAtraso(desde, lector.IsDBNull(0) ? null : lector.GetDateTime(0), lector.GetInt32(1), lector.GetInt32(2))
+                : new DescarteAtraso(desde, null, 0, 0),
+            cancellationToken);
 
     public Task<IReadOnlyList<RangoTramos>> ObtenerTramosEnVivoAsync(string clientId, DateTime desde, DateTime hasta, int ventanaMinutos,
         CancellationToken cancellationToken) =>

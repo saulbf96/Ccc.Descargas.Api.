@@ -23,6 +23,40 @@ public class DescargarLlamadasServiceTests
         bitacora.Avance[("2812", TipoDescarga.Llamadas)] = new AvanceDescarga(desde, tamano, 0, null, null);
 
     [Fact]
+    public async Task Al_iniciar_descarta_el_atraso_anterior_a_hoy_y_deja_lo_de_hoy()
+    {
+        var (servicio, _, bitacora, reporte) = Crear(new CccFake());
+        var hoy = Hora10.Date;   // el reloj marca las 15:00 de ese día
+        ConAvance(bitacora, hoy.AddDays(-3));
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(hoy.AddDays(-5), hoy.AddDays(-4), null)));         // viejo: se borra
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(hoy.AddHours(-2), hoy.AddHours(3), 60)));          // cruza la medianoche: se recorta
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(hoy.AddHours(5), hoy.AddHours(6), null)));         // de hoy: se queda
+        bitacora.Huecos.Add(("2586", new HuecoDescarga(hoy.AddDays(-5), hoy.AddDays(-4), null)));         // otra cuenta: no se toca
+
+        var descarte = await servicio.DescartarAtrasoAsync(Datos.Consu, default);
+
+        Assert.Equal(new DescarteAtraso(hoy, hoy.AddDays(-3), 1, 1), descarte);
+        Assert.Equal(hoy, bitacora.Avance[("2812", TipoDescarga.Llamadas)].DescargadoHasta);
+        Assert.Equal([(hoy, hoy.AddHours(3)), (hoy.AddHours(5), hoy.AddHours(6))],
+            bitacora.Huecos.Where(h => h.ClientId == "2812").Select(h => (h.Hueco.Desde, h.Hueco.Hasta)));
+        Assert.Single(bitacora.Huecos, h => h.ClientId == "2586");
+        Assert.Single(reporte.Avisos);
+    }
+
+    [Fact]
+    public async Task Al_iniciar_sin_atraso_viejo_no_mueve_nada_ni_avisa()
+    {
+        var (servicio, _, bitacora, reporte) = Crear(new CccFake());
+        ConAvance(bitacora, Hora10);   // ya va en el día
+
+        var descarte = await servicio.DescartarAtrasoAsync(Datos.Consu, default);
+
+        Assert.False(descarte.HuboCambios);
+        Assert.Equal(Hora10, bitacora.Avance[("2812", TipoDescarga.Llamadas)].DescargadoHasta);
+        Assert.Empty(reporte.Avisos);
+    }
+
+    [Fact]
     public async Task En_el_tramo_minimo_recorre_todas_sus_paginas_hasta_una_incompleta()
     {
         var ccc = new CccFake(() => Datos.Pagina(1000, 1), () => Datos.Pagina(1000, 1001), () => Datos.Pagina(250, 2001));
