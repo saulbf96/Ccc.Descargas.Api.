@@ -68,6 +68,12 @@ public sealed record AvanceDescarga(
 // rango de llamadas por recuperar: [Desde, Hasta)
 public sealed record HuecoDescarga(DateTime Desde, DateTime Hasta, int? TamanoTramoSegundos);
 
+// lo que se descartó al iniciar: DescartadoDesde = dónde estaba el marcador (null si ya iba en Desde o después)
+public sealed record DescarteAtraso(DateTime Desde, DateTime? DescartadoDesde, int HuecosBorrados, int HuecosRecortados)
+{
+    public bool HuboCambios => DescartadoDesde is not null || HuecosBorrados > 0 || HuecosRecortados > 0;
+}
+
 // rango continuo de tramos, Hasta incluido
 public sealed record RangoTramos(DateTime Desde, DateTime Hasta);
 

@@ -16,6 +16,7 @@ internal static class ProcedimientoCuenta
     public const byte Saltar = 7;
     public const byte ConsultarHuecos = 8;
     public const byte TramosEnVivo = 9;
+    public const byte DescartarAtraso = 10;
 
     public static TablaCuenta Tabla(string clientId) =>
         int.TryParse(clientId, out var id) && TablasCuenta.PorCuenta.TryGetValue(id, out var tabla)

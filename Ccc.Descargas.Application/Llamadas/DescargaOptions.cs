@@ -49,6 +49,10 @@ public sealed class DescargaOptions
     [Range(1, 31)]
     public int DiasCierreAtras { get; init; } = 7;
 
+    // al iniciar la aplicación, lo de llamadas anterior a las 00:00 de ese día ya no se baja (marcador y huecos viejos);
+    // lo del día y los atrasos que salgan después sí se recuperan
+    public bool DescartarAtrasoAlIniciar { get; init; } = true;
+
     // atraso a partir del cual el frente en vivo salta a la hora actual y lo de en medio se recupera aparte
     [Range(15, 1440)]
     public int UmbralSaltoMinutos { get; init; } = 60;

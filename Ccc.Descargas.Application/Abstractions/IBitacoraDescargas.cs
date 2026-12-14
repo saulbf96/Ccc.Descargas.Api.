@@ -19,6 +19,9 @@ public interface IBitacoraDescargas
     // huecos de llamadas por recuperar, del más viejo al más nuevo
     Task<IReadOnlyList<HuecoDescarga>> ObtenerHuecosAsync(string clientId, CancellationToken cancellationToken);
 
+    // lo de llamadas anterior a desde ya no se baja: borra o recorta los huecos y adelanta el marcador si va atrás
+    Task<DescarteAtraso> DescartarAtrasoAsync(string clientId, DateTime desde, CancellationToken cancellationToken);
+
     // tramos de [desde, hasta) bajados a menos de ventanaMinutos de su hora, juntos en rangos continuos
     Task<IReadOnlyList<RangoTramos>> ObtenerTramosEnVivoAsync(string clientId, DateTime desde, DateTime hasta, int ventanaMinutos,
         CancellationToken cancellationToken);

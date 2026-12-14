@@ -45,8 +45,11 @@ internal sealed class DescargaAutomaticaWorker(
         totalCuentas = todas.Count;
 
         // correo de arranque con cómo quedó cada cuenta, aparte para no frenar la descarga
+        var descarte = o.DescartarAtrasoAlIniciar
+            ? $"\nAl iniciar, lo de llamadas anterior a las 00:00 de hoy ya no se descarga (se descarta el atraso viejo)."
+            : "";
         var correoInicio = EnviarEstadoAsync("La descarga automática inició",
-            $"{texto}\nLo que vaya más de {o.UmbralSaltoMinutos} min atrasado salta a la hora actual y se recupera solo, aparte.",
+            $"{texto}{descarte}\nLo que vaya más de {o.UmbralSaltoMinutos} min atrasado salta a la hora actual y se recupera solo, aparte.",
             TimeSpan.FromMinutes(3), stoppingToken);
 
         // una tarea por cuenta, las peticiones a CCC hacen fila por plataforma
@@ -63,7 +66,9 @@ internal sealed class DescargaAutomaticaWorker(
 
         // al detenerse queda en el reporte
         var mensaje = $"La aplicación se detuvo en {Environment.MachineName} a las {Ahora():HH:mm}. " +
-                      "Al volver a arrancar seguirá desde donde se quedó cada cuenta.";
+                      (options.Value.DescartarAtrasoAlIniciar
+                          ? "Al volver a arrancar seguirá desde donde se quedó cada cuenta, sin bajar lo anterior a las 00:00 de ese día."
+                          : "Al volver a arrancar seguirá desde donde se quedó cada cuenta.");
         try
         {
             using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -198,6 +203,13 @@ internal sealed class DescargaAutomaticaWorker(
             await CerrarDiaAsync(cuenta, dia, estado, agentes, llamadas, cancellationToken);
         }
 
+        // al iniciar, una vez por cuenta: el atraso anterior a hoy ya no se baja (si falla se reintenta el siguiente turno)
+        if (o.DescartarAtrasoAlIniciar && !estado.AtrasoDescartado)
+        {
+            await llamadas.DescartarAtrasoAsync(cuenta, cancellationToken);
+            estado.AtrasoDescartado = true;
+        }
+
         // 3. llamadas en vivo por tramos (si va muy atrasada salta a la hora actual y lo atrasado queda como hueco)
         var limite = Ahora().AddMinutes(-o.MargenMinutos);
         var turno = await llamadas.AvanzarAsync(cuenta, limite, cancellationToken);
@@ -325,6 +337,9 @@ internal sealed class DescargaAutomaticaWorker(
         public DateTime? UltimoRepasoFallido { get; set; }
 
         public DateOnly? DiaRepasado { get; set; }
+
+        // ya se descartó el atraso viejo al iniciar
+        public bool AtrasoDescartado { get; set; }
 
         // tiene huecos por recuperar (para avisar cuando termine)
         public bool Recuperando { get; set; }

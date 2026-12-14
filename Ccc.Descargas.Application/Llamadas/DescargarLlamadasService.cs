@@ -48,6 +48,37 @@ public sealed class DescargarLlamadasService(
         return turno with { SaltoDesde = saltoDesde };
     }
 
+    // al iniciar: lo anterior a las 00:00 de hoy ya no se baja; desde ahí el frente en vivo sigue normal
+    // (si va más de UmbralSaltoMinutos atrasado salta y lo de hoy se recupera aparte)
+    public async Task<DescarteAtraso> DescartarAtrasoAsync(CuentaCcc cuenta, CancellationToken cancellationToken)
+    {
+        var desde = Ahora().Date;
+        var descarte = await bitacora.DescartarAtrasoAsync(cuenta.ClientId, desde, cancellationToken);
+        if (!descarte.HuboCambios)
+        {
+            return descarte;
+        }
+
+        var marcador = descarte.DescartadoDesde is { } antes ? $"las llamadas desde el {antes:dd/MM HH:mm}" : null;
+        var huecos = descarte.HuecosBorrados + descarte.HuecosRecortados > 0
+            ? $"{descarte.HuecosBorrados} hueco(s) borrados y {descarte.HuecosRecortados} recortados"
+            : null;
+        var mensaje = $"Al iniciar se descartó el atraso anterior al {desde:dd/MM HH:mm} de {cuenta.ClientId} {cuenta.Nombre} " +
+                      $"({string.Join("; ", new[] { marcador, huecos }.Where(t => t is not null))}). Eso ya no se descarga; " +
+                      $"sigue desde el {desde:dd/MM HH:mm}.";
+        logger.LogInformation("{Mensaje}", mensaje);
+        try
+        {
+            await reporte.EscribirAvisoAsync(cuenta.ClientId, mensaje, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo escribir el reporte .txt de la cuenta CCC {ClientId}", cuenta.ClientId);
+        }
+
+        return descarte;
+    }
+
     // frente de recuperación: baja el hueco más viejo, null si no hay nada que recuperar
     public async Task<ResultadoRecuperacion?> RecuperarAsync(CuentaCcc cuenta, CancellationToken cancellationToken)
     {
