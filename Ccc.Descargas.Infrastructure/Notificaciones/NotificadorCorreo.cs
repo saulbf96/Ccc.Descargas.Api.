@@ -81,9 +81,9 @@ internal sealed class NotificadorCorreo(IOptions<CorreoOptions> options, ILogger
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // motivo de la falla, sin la contraseña
+            // el motivo solo va al log (puede traer servidor y usuario SMTP)
             logger.LogError(ex, "Falló el correo de prueba");
-            return $"{ex.GetType().Name}: {ex.Message}";
+            return "No se pudo enviar el correo de prueba: el detalle quedó en el log de la API.";
         }
     }
 

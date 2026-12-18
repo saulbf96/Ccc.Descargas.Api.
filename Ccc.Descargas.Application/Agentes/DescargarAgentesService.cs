@@ -1,4 +1,4 @@
-using Ccc.Descargas.Application.Abstractions;
+﻿using Ccc.Descargas.Application.Abstractions;
 using Ccc.Descargas.Application.Llamadas;
 using Ccc.Descargas.Domain.Agentes;
 using Ccc.Descargas.Domain.Cuentas;
@@ -95,16 +95,22 @@ public sealed class DescargarAgentesService(
         var avance = await bitacora.ObtenerAvanceAsync(cuenta.ClientId, TipoDescarga.TiemposAgentes, cancellationToken);
         if (avance is null)
         {
-            // primera vez: no cierra días anteriores, el marcador queda en hoy
-            var inicioHoy = hoy.ToDateTime(TimeOnly.MinValue);
+            // primera vez: el marcador queda en hoy, o en RecuperarDesde para cerrar también el histórico
+            var primero = Historico(o, hoy) ?? hoy;
+            var inicio = primero.ToDateTime(TimeOnly.MinValue);
             await bitacora.RegistrarAsync(new RegistroTramo(cuenta.ClientId, cuenta.Nombre, TipoDescarga.TiemposAgentes,
-                inicioHoy.AddSeconds(-1), inicioHoy.AddSeconds(-1), null, OrigenDescarga.Automatica, true, 0, 0, 0, 0, ahora, ahora,
-                $"Inicio: los tiempos se cierran a partir del {hoy:dd/MM}"), moverAvance: true, cancellationToken);
-            return null;
+                inicio.AddSeconds(-1), inicio.AddSeconds(-1), null, OrigenDescarga.Automatica, true, 0, 0, 0, 0, ahora, ahora,
+                $"Inicio: los tiempos se cierran a partir del {primero:dd/MM}"), moverAvance: true, cancellationToken);
+            return primero <= ayer ? primero : null;
         }
 
         var siguiente = DateOnly.FromDateTime(avance.DescargadoHasta);
         var masAntiguo = ayer.AddDays(-(o.DiasCierreAtras - 1));
+        if (Historico(o, hoy) is { } historico && historico < masAntiguo)
+        {
+            masAntiguo = historico;   // el histórico se cierra completo aunque pase de DiasCierreAtras
+        }
+
         if (siguiente < masAntiguo)
         {
             siguiente = masAntiguo;
@@ -112,6 +118,10 @@ public sealed class DescargarAgentesService(
 
         return siguiente <= ayer ? siguiente : null;
     }
+
+    // RecuperarDesde si es anterior a hoy
+    private static DateOnly? Historico(DescargaOptions o, DateOnly hoy) =>
+        o.RecuperarDesde is { } r && DateOnly.FromDateTime(r) < hoy ? DateOnly.FromDateTime(r) : null;
 
     // tiempos del día completo, si sale bien pasa al día siguiente
     public async Task<RegistroTramo> CerrarDiaAsync(CuentaCcc cuenta, DateOnly dia, OrigenDescarga origen, CancellationToken cancellationToken)

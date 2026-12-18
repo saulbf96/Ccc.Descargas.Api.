@@ -53,6 +53,28 @@ public sealed class DescargaOptions
     // lo del día y los atrasos que salgan después sí se recuperan
     public bool DescartarAtrasoAlIniciar { get; init; } = true;
 
+    // histórico: desde esta fecha sí se recupera (llamadas y tiempos de agentes), aunque se descarte el atraso al iniciar.
+    // la primera vez de la cuenta queda como hueco [RecuperarDesde, 00:00 de hoy). null = solo desde hoy
+    public DateTime? RecuperarDesde { get; init; }
+
+    // ventana para lo atrasado de días anteriores (ej. 00:00 a 06:00); lo de hoy se recupera a cualquier hora.
+    // las dos null = a cualquier hora (siempre que el vivo esté al día)
+    public TimeSpan? HoraInicioAtrasados { get; init; }
+
+    public TimeSpan? HoraFinAtrasados { get; init; }
+
+    // true si a esta hora se pueden recuperar huecos de días anteriores
+    public bool PermiteAtrasados(TimeSpan hora)
+    {
+        if (HoraInicioAtrasados is not { } inicio || HoraFinAtrasados is not { } fin)
+        {
+            return true;
+        }
+
+        // ventana que cruza la medianoche (ej. 22:00 a 06:00)
+        return inicio <= fin ? hora >= inicio && hora < fin : hora >= inicio || hora < fin;
+    }
+
     // atraso a partir del cual el frente en vivo salta a la hora actual y lo de en medio se recupera aparte
     [Range(15, 1440)]
     public int UmbralSaltoMinutos { get; init; } = 60;

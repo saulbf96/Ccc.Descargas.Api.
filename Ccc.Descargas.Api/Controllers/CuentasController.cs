@@ -1,10 +1,13 @@
 ﻿using Ccc.Descargas.Application.Cuentas;
+using Ccc.Descargas.Api.Seguridad;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Ccc.Descargas.Api.Controllers;
 
 [ApiController]
 [Route("api/cuentas")]
+[EnableRateLimiting(LimitesPeticiones.AccionManual)]
 public sealed class CuentasController(PingCuentasService pingCuentas) : ControllerBase
 {
     [HttpGet("ping")]
@@ -15,7 +18,7 @@ public sealed class CuentasController(PingCuentasService pingCuentas) : Controll
         return Ok(resultados);
     }
 
-    [HttpGet("{clientId}/ping")]
+    [HttpGet("{clientId:regex(^\\d{{1,10}}$)}/ping")]
     [ProducesResponseType<ResultadoPing>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Ping(string clientId, CancellationToken cancellationToken)
@@ -23,4 +26,5 @@ public sealed class CuentasController(PingCuentasService pingCuentas) : Controll
         var resultado = await pingCuentas.PingAsync(clientId, cancellationToken);
         return resultado is null ? NotFound() : Ok(resultado);
     }
+
 }

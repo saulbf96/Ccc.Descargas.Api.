@@ -1,9 +1,11 @@
-using System.Text.Json.Serialization;
+﻿using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Ccc.Descargas.Api.Seguridad;
 using Ccc.Descargas.Api.Trabajos;
 using Ccc.Descargas.Application;
 using Ccc.Descargas.Application.Llamadas;
 using Ccc.Descargas.Infrastructure;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 
@@ -11,6 +13,9 @@ var builder = WebApplication.CreateBuilder(args);
 
 // en el servidor corre como servicio de Windows
 builder.Host.UseWindowsService(opciones => opciones.ServiceName = "CccDescargas");
+
+// sin cabecera Server: Kestrel
+builder.WebHost.ConfigureKestrel(opciones => opciones.AddServerHeader = false);
 
 // Add services to the container.
 builder.Services.AddApplication();
@@ -22,6 +27,36 @@ builder.Services.AddOptions<SeguridadOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 builder.Services.AddSingleton<IPostConfigureOptions<SeguridadOptions>, DescifrarApiKey>();
+builder.Services.AddSingleton<BloqueoIntentos>();
+
+// límite de peticiones por IP, y las acciones manuales (llaman a CCC o mandan correo) de una en una
+var seguridad = builder.Configuration.GetSection(SeguridadOptions.Seccion).Get<SeguridadOptions>() ?? new SeguridadOptions();
+builder.Services.AddRateLimiter(opciones =>
+{
+    opciones.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    opciones.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(contexto =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            contexto.Connection.RemoteIpAddress?.ToString() ?? "sin-ip",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = seguridad.PeticionesPorMinuto,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    opciones.AddConcurrencyLimiter(LimitesPeticiones.AccionManual, limite =>
+    {
+        limite.PermitLimit = 1;
+        limite.QueueLimit = 0;
+    });
+    opciones.OnRejected = (contexto, _) =>
+    {
+        contexto.HttpContext.Response.Headers.RetryAfter = "60";
+        return ValueTask.CompletedTask;
+    };
+});
+
+// errores como ProblemDetails, sin detalles internos
+builder.Services.AddProblemDetails();
 
 // descarga automática
 builder.Services.AddOptions<DescargaOptions>()
@@ -42,32 +77,53 @@ builder.Services.AddHostedService<ResumenDiarioWorker>();
 
 builder.Services.AddControllers(opciones => opciones.Filters.Add<ApiKeyFilter>())
     .AddJsonOptions(opciones =>
+    {
         // enums como texto
-        opciones.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+        opciones.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        // campos que no existen en la petición = 400
+        opciones.JsonSerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+        // el 400 no muestra mensajes internos del lector JSON
+        opciones.AllowInputFormatterExceptionMessages = false;
+    });
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi(opciones => opciones.AddDocumentTransformer((documento, _, _) =>
+builder.Services.AddOpenApi(opciones =>
 {
-    // X-Api-Key en Swagger
-    documento.Components ??= new OpenApiComponents();
-    documento.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
-    documento.Components.SecuritySchemes[ApiKeyFilter.Encabezado] = new OpenApiSecurityScheme
+    // 3.0: la versión que mejor leen ZAP y otros escáneres
+    opciones.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0;
+    opciones.AddDocumentTransformer((documento, _, _) =>
     {
-        Type = SecuritySchemeType.ApiKey,
-        In = ParameterLocation.Header,
-        Name = ApiKeyFilter.Encabezado,
-        Description = "Clave de la API (Seguridad:ApiKey)",
-    };
-    documento.Security ??= [];
-    documento.Security.Add(new OpenApiSecurityRequirement
-    {
-        [new OpenApiSecuritySchemeReference(ApiKeyFilter.Encabezado, documento)] = [],
+        // X-Api-Key en Swagger
+        documento.Components ??= new OpenApiComponents();
+        documento.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+        documento.Components.SecuritySchemes[ApiKeyFilter.Encabezado] = new OpenApiSecurityScheme
+        {
+            Type = SecuritySchemeType.ApiKey,
+            In = ParameterLocation.Header,
+            Name = ApiKeyFilter.Encabezado,
+            Description = "Clave de la API (Seguridad:ApiKey)",
+        };
+        documento.Security ??= [];
+        documento.Security.Add(new OpenApiSecurityRequirement
+        {
+            [new OpenApiSecuritySchemeReference(ApiKeyFilter.Encabezado, documento)] = [],
     });
     return Task.CompletedTask;
-}));
+    });
+});
 
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+app.UseExceptionHandler();
+if (!app.Environment.IsDevelopment())
+{
+    // solo aplica cuando la petición llega por HTTPS
+    app.UseHsts();
+}
+
+app.UseCabecerasSeguridad(app.Environment.IsDevelopment());
+app.UseStatusCodePages();
+
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
@@ -76,8 +132,13 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+app.UseRateLimiter();
+
 app.UseAuthorization();
 
 app.MapControllers();
+
+// salud para revisar tras publicar: sin X-Api-Key y sin datos internos (en IIS queda en /<carpeta>/api/salud)
+app.MapGet("/api/salud", () => Results.Ok(new { estado = "ok" })).ExcludeFromDescription();
 
 app.Run();

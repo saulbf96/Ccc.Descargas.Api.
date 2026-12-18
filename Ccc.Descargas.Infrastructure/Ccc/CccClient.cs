@@ -38,7 +38,10 @@ internal sealed class CccClient(
             logger.LogInformation("Ping a CCC {ClientId}: HTTP {StatusCode} en {DuracionMs} ms",
                 cuenta.ClientId, statusCode, cronometro.ElapsedMilliseconds);
 
-            return new ResultadoPing(cuenta.ClientId, cuenta.Nombre, statusCode == 200, statusCode, respuesta, cronometro.ElapsedMilliseconds);
+            // la respuesta de CCC solo va al log, no a quien llama
+            logger.LogDebug("Ping a CCC {ClientId}: respuesta {Respuesta}", cuenta.ClientId, respuesta[..Math.Min(respuesta.Length, 500)]);
+            var mensaje = statusCode == 200 ? "CCC respondió correctamente" : $"CCC respondió HTTP {statusCode}";
+            return new ResultadoPing(cuenta.ClientId, cuenta.Nombre, statusCode == 200, statusCode, mensaje, cronometro.ElapsedMilliseconds);
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {

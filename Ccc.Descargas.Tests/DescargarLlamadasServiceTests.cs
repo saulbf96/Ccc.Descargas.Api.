@@ -1,4 +1,4 @@
-using Ccc.Descargas.Application.Llamadas;
+﻿using Ccc.Descargas.Application.Llamadas;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -331,6 +331,109 @@ public class DescargarLlamadasServiceTests
         Assert.NotNull(r!.Turno.Error);
         Assert.Equal(new HuecoDescarga(Hora10, Hora10.AddMinutes(10), 60), Assert.Single(bitacora.Huecos).Hueco);
         Assert.Equal(0, bitacora.Avance[("2812", TipoDescarga.Llamadas)].ErroresSeguidos);   // el error no es del vivo
+    }
+
+    private static readonly DateTime Dic18 = new(2026, 12, 18);
+
+    private static (DescargarLlamadasService Servicio, CccFake Ccc, BitacoraFake Bitacora) CrearDic18(DescargaOptions opciones, int hora = 15)
+    {
+        var ccc = new CccFake();
+        var bitacora = new BitacoraFake();
+        var servicio = new DescargarLlamadasService(new CuentasFake(Datos.Consu), ccc, new LlamadasFake(), bitacora, new ReporteFake(),
+            Options.Create(opciones), new RelojFijo(Dic18.AddHours(hora)), NullLogger<DescargarLlamadasService>.Instance);
+        return (servicio, ccc, bitacora);
+    }
+
+    [Fact]
+    public async Task Primera_vez_con_RecuperarDesde_el_historico_queda_como_hueco_aparte_del_de_hoy()
+    {
+        var (servicio, _, bitacora) = CrearDic18(new DescargaOptions { RecuperarDesde = new DateTime(2026, 12, 1) });
+
+        await servicio.IniciarAsync(Datos.Consu, default);
+        Assert.Equal(Dic18, bitacora.Avance[("2812", TipoDescarga.Llamadas)].DescargadoHasta);
+        Assert.Equal(new HuecoDescarga(new DateTime(2026, 12, 1), Dic18, null), Assert.Single(bitacora.Huecos).Hueco);
+
+        // el vivo salta a la hora actual: lo de hoy queda en otro hueco, no se junta con el histórico
+        var limite = Dic18.AddHours(14).AddMinutes(45);
+        await servicio.AvanzarAsync(Datos.Consu, limite, default);
+        Assert.Equal([(new DateTime(2026, 12, 1), Dic18), (Dic18, limite)],
+            bitacora.Huecos.Select(h => (h.Hueco.Desde, h.Hueco.Hasta)));
+    }
+
+    [Fact]
+    public async Task Al_reiniciar_con_RecuperarDesde_se_conserva_el_historico_y_se_descarta_lo_anterior()
+    {
+        var (servicio, _, bitacora) = CrearDic18(new DescargaOptions { RecuperarDesde = new DateTime(2026, 12, 1) });
+        bitacora.Avance[("2812", TipoDescarga.Llamadas)] = new AvanceDescarga(Dic18.AddHours(10), 60, 0, null, null);
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(new DateTime(2026, 11, 20), new DateTime(2026, 11, 21), null)));   // antes: se borra
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(new DateTime(2026, 12, 5), Dic18, null)));                         // histórico: se queda
+
+        var descarte = await servicio.IniciarAsync(Datos.Consu, default);
+
+        Assert.Equal(1, descarte!.HuecosBorrados);
+        Assert.Equal(new DateTime(2026, 12, 5), Assert.Single(bitacora.Huecos).Hueco.Desde);
+        Assert.Equal(Dic18.AddHours(10), bitacora.Avance[("2812", TipoDescarga.Llamadas)].DescargadoHasta);   // el marcador no se toca
+    }
+
+    [Fact]
+    public void Primero_los_huecos_de_hoy_y_despues_los_atrasados_del_mas_nuevo_al_mas_viejo()
+    {
+        var historico = new HuecoDescarga(new DateTime(2026, 12, 1), Dic18.AddDays(-2), null);
+        var anteayer = new HuecoDescarga(Dic18.AddDays(-2).AddHours(9), Dic18.AddDays(-2).AddHours(10), null);
+        var hoyTarde = new HuecoDescarga(Dic18.AddHours(13), Dic18.AddHours(14), null);
+        var hoyTemprano = new HuecoDescarga(Dic18.AddHours(9), Dic18.AddHours(10), null);
+        HuecoDescarga[] huecos = [historico, anteayer, hoyTemprano, hoyTarde];
+
+        Assert.Equal(hoyTemprano, DescargarLlamadasService.ElegirHueco(huecos, Dic18, permiteAtrasados: false));
+        Assert.Equal(anteayer, DescargarLlamadasService.ElegirHueco([historico, anteayer], Dic18, permiteAtrasados: true));
+        Assert.Null(DescargarLlamadasService.ElegirHueco([historico, anteayer], Dic18, permiteAtrasados: false));
+    }
+
+    [Fact]
+    public async Task Fuera_del_horario_los_atrasados_esperan_sin_pedir_nada_a_CCC()
+    {
+        var opciones = new DescargaOptions { HoraInicioAtrasados = TimeSpan.Zero, HoraFinAtrasados = TimeSpan.FromHours(6) };
+        var (servicio, ccc, bitacora) = CrearDic18(opciones, hora: 15);
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(new DateTime(2026, 12, 1), Dic18, null)));
+
+        var r = await servicio.RecuperarAsync(Datos.Consu, default);
+
+        Assert.True(r!.EnEspera);
+        Assert.Equal(1, r.Huecos);
+        Assert.Empty(ccc.Pedidos);
+    }
+
+    [Fact]
+    public async Task En_el_horario_si_se_recuperan_los_atrasados()
+    {
+        var opciones = new DescargaOptions { HoraInicioAtrasados = TimeSpan.Zero, HoraFinAtrasados = TimeSpan.FromHours(6) };
+        var (servicio, ccc, bitacora) = CrearDic18(opciones, hora: 2);
+        bitacora.Avance[("2812", TipoDescarga.Llamadas)] = new AvanceDescarga(Dic18.AddHours(2), 60, 0, null, null);
+        bitacora.Huecos.Add(("2812", new HuecoDescarga(new DateTime(2026, 12, 1), Dic18, 60)));
+
+        var r = await servicio.RecuperarAsync(Datos.Consu, default);
+
+        Assert.False(r!.EnEspera);
+        Assert.Equal(new DateTime(2026, 12, 1), ccc.Pedidos[0].Desde);
+    }
+
+    [Theory]
+    [InlineData(null, null, 15, true)]     // sin horario: siempre
+    [InlineData(0, 6, 2, true)]
+    [InlineData(0, 6, 6, false)]
+    [InlineData(0, 6, 15, false)]
+    [InlineData(22, 6, 23, true)]          // cruza la medianoche
+    [InlineData(22, 6, 3, true)]
+    [InlineData(22, 6, 12, false)]
+    public void Horario_de_atrasados(int? inicio, int? fin, int hora, bool permite)
+    {
+        var o = new DescargaOptions
+        {
+            HoraInicioAtrasados = inicio is { } i ? TimeSpan.FromHours(i) : null,
+            HoraFinAtrasados = fin is { } f ? TimeSpan.FromHours(f) : null,
+        };
+
+        Assert.Equal(permite, o.PermiteAtrasados(TimeSpan.FromHours(hora)));
     }
 
     [Fact]

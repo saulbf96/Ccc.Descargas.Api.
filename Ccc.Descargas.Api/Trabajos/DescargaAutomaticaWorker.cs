@@ -46,8 +46,14 @@ internal sealed class DescargaAutomaticaWorker(
 
         // correo de arranque con cómo quedó cada cuenta, aparte para no frenar la descarga
         var descarte = o.DescartarAtrasoAlIniciar
-            ? $"\nAl iniciar, lo de llamadas anterior a las 00:00 de hoy ya no se descarga (se descarta el atraso viejo)."
+            ? o.RecuperarDesde is { } r
+                ? $"\nAl iniciar se conserva lo atrasado desde el {r:dd/MM/yyyy}; lo anterior ya no se descarga."
+                : "\nAl iniciar, lo de llamadas anterior a las 00:00 de hoy ya no se descarga (se descarta el atraso viejo)."
             : "";
+        if (o.HoraInicioAtrasados is { } ini && o.HoraFinAtrasados is { } fin)
+        {
+            descarte += $"\nLo atrasado de días anteriores se recupera solo de {ini:hh\\:mm} a {fin:hh\\:mm}; lo de hoy, a cualquier hora.";
+        }
         var correoInicio = EnviarEstadoAsync("La descarga automática inició",
             $"{texto}{descarte}\nLo que vaya más de {o.UmbralSaltoMinutos} min atrasado salta a la hora actual y se recupera solo, aparte.",
             TimeSpan.FromMinutes(3), stoppingToken);
@@ -67,7 +73,9 @@ internal sealed class DescargaAutomaticaWorker(
         // al detenerse queda en el reporte
         var mensaje = $"La aplicación se detuvo en {Environment.MachineName} a las {Ahora():HH:mm}. " +
                       (options.Value.DescartarAtrasoAlIniciar
-                          ? "Al volver a arrancar seguirá desde donde se quedó cada cuenta, sin bajar lo anterior a las 00:00 de ese día."
+                          ? options.Value.RecuperarDesde is { } r
+                              ? $"Al volver a arrancar seguirá desde donde se quedó cada cuenta, sin bajar lo anterior al {r:dd/MM/yyyy}."
+                              : "Al volver a arrancar seguirá desde donde se quedó cada cuenta, sin bajar lo anterior a las 00:00 de ese día."
                           : "Al volver a arrancar seguirá desde donde se quedó cada cuenta.");
         try
         {
@@ -203,10 +211,11 @@ internal sealed class DescargaAutomaticaWorker(
             await CerrarDiaAsync(cuenta, dia, estado, agentes, llamadas, cancellationToken);
         }
 
-        // al iniciar, una vez por cuenta: el atraso anterior a hoy ya no se baja (si falla se reintenta el siguiente turno)
-        if (o.DescartarAtrasoAlIniciar && !estado.AtrasoDescartado)
+        // al iniciar, una vez por cuenta: alta del histórico (RecuperarDesde) y descarte de lo anterior
+        // (si falla se reintenta el siguiente turno)
+        if ((o.DescartarAtrasoAlIniciar || o.RecuperarDesde is not null) && !estado.AtrasoDescartado)
         {
-            await llamadas.DescartarAtrasoAsync(cuenta, cancellationToken);
+            await llamadas.IniciarAsync(cuenta, cancellationToken);
             estado.AtrasoDescartado = true;
         }
 
@@ -269,6 +278,12 @@ internal sealed class DescargaAutomaticaWorker(
         }
 
         estado.Recuperando = true;
+        if (recuperacion.EnEspera)
+        {
+            // solo quedan atrasados de días anteriores: esperan su horario (HoraInicioAtrasados a HoraFinAtrasados)
+            return false;
+        }
+
         var rec = recuperacion.Turno;
         if (rec.Tramos > 0)
         {

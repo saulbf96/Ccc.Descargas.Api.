@@ -48,11 +48,43 @@ public sealed class DescargarLlamadasService(
         return turno with { SaltoDesde = saltoDesde };
     }
 
-    // al iniciar: lo anterior a las 00:00 de hoy ya no se baja; desde ahí el frente en vivo sigue normal
-    // (si va más de UmbralSaltoMinutos atrasado salta y lo de hoy se recupera aparte)
-    public async Task<DescarteAtraso> DescartarAtrasoAsync(CuentaCcc cuenta, CancellationToken cancellationToken)
+    // desde dónde se conserva lo atrasado al iniciar: RecuperarDesde si es anterior a hoy, si no las 00:00 de hoy
+    public DateTime InicioConservado()
     {
-        var desde = Ahora().Date;
+        var hoy = Ahora().Date;
+        return options.Value.RecuperarDesde is { } r && r.Date < hoy ? r.Date : hoy;
+    }
+
+    // al iniciar, una vez por cuenta: con DescartarAtrasoAlIniciar lo anterior a InicioConservado ya no se baja;
+    // con RecuperarDesde, la primera vez de la cuenta [RecuperarDesde, 00:00 de hoy) queda como hueco por recuperar
+    public async Task<DescarteAtraso?> IniciarAsync(CuentaCcc cuenta, CancellationToken cancellationToken)
+    {
+        var o = options.Value;
+        var desde = InicioConservado();
+        var hoy = Ahora().Date;
+
+        if (desde < hoy && await bitacora.ObtenerAvanceAsync(cuenta.ClientId, TipoDescarga.Llamadas, cancellationToken) is null)
+        {
+            // el marcador nace en las 00:00 de hoy y lo anterior queda como hueco (@OPCION 7)
+            if (await bitacora.SaltarAsync(cuenta.ClientId, desde, hoy, null, cancellationToken))
+            {
+                var aviso = $"Primera vez de {cuenta.ClientId} {cuenta.Nombre}: el histórico del {desde:dd/MM HH:mm} al {hoy:dd/MM HH:mm} " +
+                            "queda por recuperar (se baja cuando el vivo esté al día).";
+                logger.LogInformation("{Mensaje}", aviso);
+                await EscribirAvisoSeguroAsync(cuenta.ClientId, aviso, cancellationToken);
+            }
+        }
+
+        return o.DescartarAtrasoAlIniciar ? await DescartarAtrasoAsync(cuenta, desde, cancellationToken) : null;
+    }
+
+    // lo anterior a desde ya no se baja; desde ahí el frente en vivo sigue normal
+    // (si va más de UmbralSaltoMinutos atrasado salta y lo de en medio se recupera aparte)
+    public Task<DescarteAtraso> DescartarAtrasoAsync(CuentaCcc cuenta, CancellationToken cancellationToken) =>
+        DescartarAtrasoAsync(cuenta, InicioConservado(), cancellationToken);
+
+    private async Task<DescarteAtraso> DescartarAtrasoAsync(CuentaCcc cuenta, DateTime desde, CancellationToken cancellationToken)
+    {
         var descarte = await bitacora.DescartarAtrasoAsync(cuenta.ClientId, desde, cancellationToken);
         if (!descarte.HuboCambios)
         {
@@ -67,19 +99,25 @@ public sealed class DescargarLlamadasService(
                       $"({string.Join("; ", new[] { marcador, huecos }.Where(t => t is not null))}). Eso ya no se descarga; " +
                       $"sigue desde el {desde:dd/MM HH:mm}.";
         logger.LogInformation("{Mensaje}", mensaje);
-        try
-        {
-            await reporte.EscribirAvisoAsync(cuenta.ClientId, mensaje, cancellationToken);
-        }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            logger.LogError(ex, "No se pudo escribir el reporte .txt de la cuenta CCC {ClientId}", cuenta.ClientId);
-        }
-
+        await EscribirAvisoSeguroAsync(cuenta.ClientId, mensaje, cancellationToken);
         return descarte;
     }
 
-    // frente de recuperación: baja el hueco más viejo, null si no hay nada que recuperar
+    private async Task EscribirAvisoSeguroAsync(string clientId, string mensaje, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await reporte.EscribirAvisoAsync(clientId, mensaje, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(ex, "No se pudo escribir el reporte .txt de la cuenta CCC {ClientId}", clientId);
+        }
+    }
+
+    // frente de recuperación, null si no hay nada que recuperar. Orden:
+    // 1. huecos que llegan a hoy (fallas del día), del más viejo al más nuevo, a cualquier hora
+    // 2. huecos de días anteriores, del más nuevo al más viejo (el histórico grande al final), solo en su horario
     public async Task<ResultadoRecuperacion?> RecuperarAsync(CuentaCcc cuenta, CancellationToken cancellationToken)
     {
         var huecos = await bitacora.ObtenerHuecosAsync(cuenta.ClientId, cancellationToken);
@@ -88,14 +126,35 @@ public sealed class DescargarLlamadasService(
             return null;
         }
 
-        var hueco = huecos[0];
-        var tamano = TramosAdaptativos.Inicial(hueco.TamanoTramoSegundos, options.Value);
+        var o = options.Value;
+        var ahora = Ahora();
+        var total = huecos.Aggregate(TimeSpan.Zero, (s, h) => s + (h.Hasta - h.Desde));
+        var hueco = ElegirHueco(huecos, ahora.Date, o.PermiteAtrasados(ahora.TimeOfDay));
+        if (hueco is null)
+        {
+            // solo hay atrasados de días anteriores y es fuera de su horario
+            var vacio = new ResultadoTurno(cuenta.ClientId, 0, 0, huecos[0].Desde, huecos[0].Hasta, null);
+            return new ResultadoRecuperacion(vacio, huecos.Count, total) { EnEspera = true };
+        }
+
+        var tamano = TramosAdaptativos.Inicial(hueco.TamanoTramoSegundos, o);
         var turno = await RecorrerAsync(cuenta, hueco.Desde, hueco.Hasta, tamano, finHueco: hueco.Hasta,
             etiqueta: EtiquetaRecuperacion, cancellationToken);
 
         // lo que falta de todos los huecos después de este turno
-        var pendiente = huecos.Aggregate(TimeSpan.Zero, (s, h) => s + (h.Hasta - h.Desde)) - (turno.DescargadoHasta - hueco.Desde);
+        var pendiente = total - (turno.DescargadoHasta - hueco.Desde);
         return new ResultadoRecuperacion(turno, huecos.Count, pendiente < TimeSpan.Zero ? TimeSpan.Zero : pendiente);
+    }
+
+    public static HuecoDescarga? ElegirHueco(IReadOnlyList<HuecoDescarga> huecos, DateTime hoy, bool permiteAtrasados)
+    {
+        var deHoy = huecos.Where(h => h.Hasta > hoy).OrderBy(h => h.Desde).FirstOrDefault();
+        if (deHoy is not null || !permiteAtrasados)
+        {
+            return deHoy;
+        }
+
+        return huecos.OrderByDescending(h => h.Hasta).FirstOrDefault();
     }
 
     // recorre [desde, limite) por tramos durante un turno; con finHueco avanza ese hueco en lugar del marcador
@@ -567,6 +626,38 @@ public sealed class DescargarLlamadasService(
     }
 
     // mensaje de error para reporte y correo
+    private const string PrefijoBaseDatos = "No se pudo guardar en la base de datos";
+    private const string PrefijoInesperado = "Error inesperado";
+    private const string PrefijoRechazoCcc = "CCC rechazó la consulta";
+
+    // lo que ve quien llama a la API: sin mensajes de SQL, de excepciones ni texto devuelto por CCC
+    // (el detalle completo queda en la bitácora y en el log)
+    public static string? MensajeParaCliente(string? mensaje)
+    {
+        if (mensaje is null)
+        {
+            return null;
+        }
+
+        if (mensaje.StartsWith(PrefijoBaseDatos, StringComparison.Ordinal))
+        {
+            return $"{PrefijoBaseDatos} (detalle en la bitácora y el log)";
+        }
+
+        if (mensaje.StartsWith(PrefijoInesperado, StringComparison.Ordinal))
+        {
+            return $"{PrefijoInesperado} (detalle en la bitácora y el log)";
+        }
+
+        if (mensaje.StartsWith(PrefijoRechazoCcc, StringComparison.Ordinal))
+        {
+            var fin = mensaje.IndexOf("):", StringComparison.Ordinal);
+            return fin > 0 ? $"{mensaje[..(fin + 1)]} (detalle en la bitácora y el log)" : PrefijoRechazoCcc;
+        }
+
+        return mensaje;
+    }
+
     public static string Explicar(Exception ex, string donde)
     {
         var motivo = ex switch
@@ -580,17 +671,17 @@ public sealed class DescargarLlamadasService(
             CccApiException c when c.StatusCode >= 500 =>
                 $"Falla del lado de CCC (HTTP {c.StatusCode})",
             CccApiException c =>
-                $"CCC rechazó la consulta (HTTP {c.StatusCode}): {c.Message}",
+                $"{PrefijoRechazoCcc} (HTTP {c.StatusCode}): {c.Message}",
             HttpRequestException =>
                 "Intermitencia de red o la API de CCC no respondió (conexión cortada o rechazada)",
             OperationCanceledException =>
                 "CCC tardó demasiado en responder (timeout)",
             ErrorBaseDatosException e =>
-                $"No se pudo guardar en la base de datos: {e.Message}",
+                $"{PrefijoBaseDatos}: {e.Message}",
             JsonException =>
                 "CCC regresó una respuesta con formato inesperado",
             _ =>
-                $"Error inesperado: {ex.Message}",
+                $"{PrefijoInesperado}: {ex.Message}",
         };
 
         var texto = $"{motivo} ({donde})";

@@ -1,4 +1,4 @@
-using Ccc.Descargas.Application.Abstractions;
+﻿using Ccc.Descargas.Application.Abstractions;
 using Ccc.Descargas.Application.Cuentas;
 using Ccc.Descargas.Application.Llamadas;
 using Ccc.Descargas.Domain.Agentes;
@@ -250,7 +250,8 @@ internal sealed class BitacoraFake(bool falla = false) : IBitacoraDescargas
         }
 
         Avance[llave] = existe ? actual! with { DescargadoHasta = hasta } : new AvanceDescarga(hasta, tamanoTramoSegundos, 0, null, null);
-        var i = Huecos.FindIndex(h => h.ClientId == clientId && h.Hueco.Hasta == desde);
+        // solo se junta con el anterior si es del mismo día
+        var i = Huecos.FindIndex(h => h.ClientId == clientId && h.Hueco.Hasta == desde && h.Hueco.Desde >= desde.Date);
         if (i >= 0)
         {
             Huecos[i] = (clientId, Huecos[i].Hueco with { Hasta = hasta });   // se junta con el anterior

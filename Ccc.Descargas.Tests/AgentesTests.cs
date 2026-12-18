@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Ccc.Descargas.Application.Agentes;
 using Ccc.Descargas.Application.Llamadas;
 using Ccc.Descargas.Domain.Agentes;
@@ -72,12 +72,13 @@ public class DescargarAgentesServiceTests
 
     private static TiempoAgente Agente(long id, string usuario) => new() { AgentId = id, Date = new DateOnly(2026, 11, 10), AgentUsername = usuario };
 
-    private static (DescargarAgentesService, AgentesFake, BitacoraFake) Crear(CccFake ccc, DateTime? ahora = null)
+    private static (DescargarAgentesService, AgentesFake, BitacoraFake) Crear(CccFake ccc, DateTime? ahora = null,
+        DescargaOptions? opciones = null)
     {
         var agentes = new AgentesFake();
         var bitacora = new BitacoraFake();
         var servicio = new DescargarAgentesService(new CuentasFake(Datos.Consu), ccc, agentes, bitacora, new ReporteFake(),
-            Options.Create(new DescargaOptions()), new RelojFijo(ahora ?? Ahora), NullLogger<DescargarAgentesService>.Instance);
+            Options.Create(opciones ?? new DescargaOptions()), new RelojFijo(ahora ?? Ahora), NullLogger<DescargarAgentesService>.Instance);
         return (servicio, agentes, bitacora);
     }
 
@@ -110,6 +111,20 @@ public class DescargarAgentesServiceTests
 
         Assert.Null(await servicio.DiaPorCerrarAsync(Datos.Consu, default));   // no cierra el martes
         Assert.Equal(new DateTime(2026, 11, 11), bitacora.Avance[("2812", TipoDescarga.TiemposAgentes)].DescargadoHasta);
+    }
+
+    [Fact]
+    public async Task Con_RecuperarDesde_la_primera_vez_cierra_desde_esa_fecha_aunque_pase_de_DiasCierreAtras()
+    {
+        var opciones = new DescargaOptions { RecuperarDesde = new DateTime(2026, 12, 1), DiasCierreAtras = 10 };
+        var (servicio, _, bitacora) = Crear(new CccFake(), new DateTime(2026, 12, 18, 15, 0, 0), opciones);
+
+        var dia = await servicio.DiaPorCerrarAsync(Datos.Consu, default);
+        Assert.Equal(new DateOnly(2026, 12, 1), dia);   // 17 días atrás, más que DiasCierreAtras
+
+        await servicio.CerrarDiaAsync(Datos.Consu, dia!.Value, OrigenDescarga.Automatica, default);
+        Assert.Equal(new DateOnly(2026, 12, 2), await servicio.DiaPorCerrarAsync(Datos.Consu, default));
+        Assert.Equal(new DateTime(2026, 12, 2), bitacora.Avance[("2812", TipoDescarga.TiemposAgentes)].DescargadoHasta);
     }
 
     [Fact]
