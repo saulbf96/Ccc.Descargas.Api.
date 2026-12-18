@@ -34,4 +34,8 @@ public sealed record ResultadoTurno(
 }
 
 // lo que avanzó la recuperación en un turno y lo que falta
-public sealed record ResultadoRecuperacion(ResultadoTurno Turno, int Huecos, TimeSpan Pendiente);
+// EnEspera: solo quedan huecos de días anteriores y es fuera de su horario (no se bajó nada)
+public sealed record ResultadoRecuperacion(ResultadoTurno Turno, int Huecos, TimeSpan Pendiente)
+{
+    public bool EnEspera { get; init; }
+}

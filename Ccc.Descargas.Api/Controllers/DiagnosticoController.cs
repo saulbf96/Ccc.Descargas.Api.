@@ -1,10 +1,13 @@
 using Ccc.Descargas.Application.Abstractions;
+using Ccc.Descargas.Api.Seguridad;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Ccc.Descargas.Api.Controllers;
 
 [ApiController]
 [Route("api/diagnostico")]
+[EnableRateLimiting(LimitesPeticiones.AccionManual)]
 public sealed class DiagnosticoController(INotificador notificador) : ControllerBase
 {
     // manda un correo de prueba
