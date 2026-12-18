@@ -21,13 +21,22 @@ builder.WebHost.ConfigureKestrel(opciones => opciones.AddServerHeader = false);
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
-// sin ApiKey no arranca
+// sin al menos una clave no arranca
 builder.Services.AddOptions<SeguridadOptions>()
     .Bind(builder.Configuration.GetSection(SeguridadOptions.Seccion))
     .ValidateDataAnnotations()
     .ValidateOnStart();
 builder.Services.AddSingleton<IPostConfigureOptions<SeguridadOptions>, DescifrarApiKey>();
+builder.Services.AddSingleton<IValidateOptions<SeguridadOptions>, ValidarSeguridad>();
 builder.Services.AddSingleton<BloqueoIntentos>();
+
+// registro de cada acceso y retención de archivos
+builder.Services.AddOptions<AuditoriaOptions>()
+    .Bind(builder.Configuration.GetSection(AuditoriaOptions.Seccion))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton<RegistroAccesos>();
+builder.Services.AddHostedService<LimpiezaArchivosWorker>();
 
 // límite de peticiones por IP, y las acciones manuales (llaman a CCC o mandan correo) de una en una
 var seguridad = builder.Configuration.GetSection(SeguridadOptions.Seccion).Get<SeguridadOptions>() ?? new SeguridadOptions();
@@ -100,7 +109,7 @@ builder.Services.AddOpenApi(opciones =>
             Type = SecuritySchemeType.ApiKey,
             In = ParameterLocation.Header,
             Name = ApiKeyFilter.Encabezado,
-            Description = "Clave de la API (Seguridad:ApiKey)",
+            Description = "Clave de la API (Seguridad:ApiKey o Seguridad:Claves:<nombre>)",
         };
         documento.Security ??= [];
         documento.Security.Add(new OpenApiSecurityRequirement
@@ -114,6 +123,7 @@ builder.Services.AddOpenApi(opciones =>
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+app.UseRegistroAccesos();
 app.UseExceptionHandler();
 if (!app.Environment.IsDevelopment())
 {
@@ -138,7 +148,7 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-// salud para revisar tras publicar: sin X-Api-Key y sin datos internos (en IIS queda en /<carpeta>/api/salud)
+// salud para revisar tras publicar: sin X-Api-Key y sin datos internos (en el sitio propio de IIS: https://10.80.16.6:8443/api/salud)
 app.MapGet("/api/salud", () => Results.Ok(new { estado = "ok" })).ExcludeFromDescription();
 
 app.Run();
