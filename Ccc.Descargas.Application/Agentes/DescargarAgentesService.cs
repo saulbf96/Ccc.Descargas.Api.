@@ -52,6 +52,12 @@ public sealed class DescargarAgentesService(
 
                 
             }
+            catch (CccApiException ex) when (EsAgenteInvalido(ex))
+            {
+                // agente dado de baja en CCC después de trabajar hoy: sale en los tiempos pero ya no tiene estatus
+                logger.LogInformation("CCC {ClientId}: el agente {UserId} ya no existe (Invalid ID); se omite su foto",
+                    cuenta.ClientId, agente.AgentId);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 // si un agente falla siguen los demás
@@ -79,6 +85,10 @@ public sealed class DescargarAgentesService(
         await EscribirReporteAsync(registroEstatus, cancellationToken);
         return (registroTiempos, registroEstatus);
     }
+
+    // CCC responde 400 {"error":"Invalid ID"} cuando el agente ya no existe
+    public static bool EsAgenteInvalido(CccApiException ex) =>
+        ex.StatusCode == 400 && ex.Message.Contains("Invalid ID", StringComparison.OrdinalIgnoreCase);
 
     // siguiente día por cerrar, null si está al día
     public async Task<DateOnly?> DiaPorCerrarAsync(CuentaCcc cuenta, CancellationToken cancellationToken)

@@ -83,6 +83,46 @@ public class DescargarAgentesServiceTests
     }
 
     [Fact]
+    public async Task Un_agente_que_CCC_ya_no_reconoce_se_omite_sin_contar_como_error()
+    {
+        var ccc = new CccFake
+        {
+            Tiempos = [Agente(1, "UNOAGENTE1"), Agente(2, "UNOAGENTE2"), Agente(3, "UNOAGENTE3")],
+            Estatus = id => id switch
+            {
+                2 => throw new CccApiException(400, "CCC respondió HTTP 400: {\"error\":\"Invalid ID\"}"),
+                3 => throw new CccApiException(400, "CCC respondió HTTP 400: {\"error\":\"otra cosa\"}"),
+                _ => new EstatusAgente { FechaFoto = default, UserId = id, AgentStatus = "PAUSE" },
+            },
+        };
+        var (servicio, agentes, _) = Crear(ccc);
+
+        var (_, estatus) = await servicio.TomarFotoAsync(Datos.Consu, OrigenDescarga.Automatica, default);
+
+        // el 2 (Invalid ID) no cuenta; el 3 sí es error
+        Assert.False(estatus!.Exitosa);
+        Assert.StartsWith("1 de 3 agente(s) sin foto", estatus.Mensaje);
+        Assert.Equal(["UNOAGENTE1"], agentes.Fotos.Select(f => f.AgentUsername));
+    }
+
+    [Fact]
+    public async Task Solo_agentes_con_Invalid_ID_la_foto_sale_bien()
+    {
+        var ccc = new CccFake
+        {
+            Tiempos = [Agente(1, "UNOAGENTE1"), Agente(2, "UNOAGENTE2")],
+            Estatus = id => id == 2
+                ? throw new CccApiException(400, "CCC respondió HTTP 400: {\"error\":\"Invalid ID\"}")
+                : new EstatusAgente { FechaFoto = default, UserId = id, AgentStatus = "PAUSE" },
+        };
+        var (servicio, _, _) = Crear(ccc);
+
+        var (_, estatus) = await servicio.TomarFotoAsync(Datos.Consu, OrigenDescarga.Automatica, default);
+
+        Assert.True(estatus!.Exitosa);
+    }
+
+    [Fact]
     public async Task La_foto_guarda_los_tiempos_y_una_foto_por_agente_con_su_usuario()
     {
         var ccc = new CccFake
