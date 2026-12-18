@@ -4,11 +4,24 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>Ccc.Descargas.Api_</RootNamespace>
+    <RootNamespace>Ccc.Descargas.Api</RootNamespace>
+    <UserSecretsId>a036c637-0899-498b-bd93-320b2b3d3cff</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ccc.Descargas.Application\Ccc.Descargas.Application.csproj" />
+    <ProjectReference Include="..\Ccc.Descargas.Infrastructure\Ccc.Descargas.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Solo el proyecto de pruebas ve las clases internal -->
+    <InternalsVisibleTo Include="Ccc.Descargas.Tests" />
   </ItemGroup>
 
 </Project>
