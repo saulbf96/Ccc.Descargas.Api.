@@ -298,3 +298,79 @@ public class MensajeParaClienteTests
         Assert.DoesNotContain("detalle interno", DescargarLlamadasService.MensajeParaCliente(mensaje));
     }
 }
+
+public class CarrilesCccTests
+{
+    private static readonly Ccc.Descargas.Domain.Cuentas.CuentaCcc Cuenta2520 = new("2520", "BAZ SEM", "api.ccc.uno");
+    private static readonly Ccc.Descargas.Domain.Cuentas.CuentaCcc Cuenta2586 = new("2586", "BAZ MOV", "api.ccc.uno");
+
+    private static CarrilesCcc Crear(string carrilPor, int consultas = 1) =>
+        new(Options.Create(new CccOptions { CarrilPor = carrilPor, ConsultasPorCarril = consultas }));
+
+    [Fact]
+    public async Task Por_cuenta_dos_cuentas_de_la_misma_plataforma_entran_a_la_vez()
+    {
+        var carriles = Crear(CccOptions.CarrilPorCuenta);
+        using var a = await carriles.EntrarAsync(Cuenta2520, default);
+        var b = carriles.EntrarAsync(Cuenta2586, default);
+        Assert.True(b.IsCompletedSuccessfully);
+        (await b).Dispose();
+    }
+
+    [Fact]
+    public async Task Por_cuenta_la_misma_cuenta_espera_su_turno()
+    {
+        var carriles = Crear(CccOptions.CarrilPorCuenta);
+        var a = await carriles.EntrarAsync(Cuenta2520, default);
+        var b = carriles.EntrarAsync(Cuenta2520, default);
+        Assert.False(b.IsCompleted);
+        a.Dispose();
+        (await b.WaitAsync(TimeSpan.FromSeconds(5))).Dispose();
+    }
+
+    [Fact]
+    public async Task Por_plataforma_las_cuentas_de_la_misma_plataforma_hacen_fila()
+    {
+        var carriles = Crear("plataforma");
+        var a = await carriles.EntrarAsync(Cuenta2520, default);
+        var b = carriles.EntrarAsync(Cuenta2586, default);
+        Assert.False(b.IsCompleted);
+        a.Dispose();
+        (await b.WaitAsync(TimeSpan.FromSeconds(5))).Dispose();
+    }
+
+    [Fact]
+    public async Task Con_dos_consultas_por_carril_entran_dos_de_la_misma_cuenta_y_la_tercera_espera()
+    {
+        var carriles = Crear(CccOptions.CarrilPorCuenta, consultas: 2);
+        using var a = await carriles.EntrarAsync(Cuenta2520, default);
+        using var b = await carriles.EntrarAsync(Cuenta2520, default);
+        var c = carriles.EntrarAsync(Cuenta2520, default);
+        Assert.False(c.IsCompleted);
+        b.Dispose();
+        (await c.WaitAsync(TimeSpan.FromSeconds(5))).Dispose();
+    }
+
+    [Fact]
+    public async Task Liberar_dos_veces_no_abre_un_lugar_de_mas()
+    {
+        var carriles = Crear(CccOptions.CarrilPorCuenta);
+        var a = await carriles.EntrarAsync(Cuenta2520, default);
+        a.Dispose();
+        a.Dispose();
+        using var b = await carriles.EntrarAsync(Cuenta2520, default);
+        Assert.False(carriles.EntrarAsync(Cuenta2520, default).IsCompleted);
+    }
+
+    [Theory]
+    [InlineData("Cuenta", true)]
+    [InlineData("plataforma", true)]
+    [InlineData("Servidor", false)]
+    public void CarrilPor_solo_acepta_Cuenta_o_Plataforma(string valor, bool valido)
+    {
+        var o = new CccOptions { CarrilPor = valor, Cuentas = new() { ["2520"] = new() { Nombre = "x", BaseUrl = "https://api.ccc.uno", Username = "u", SecretKey = "s" } } };
+        var errores = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+        var ok = System.ComponentModel.DataAnnotations.Validator.TryValidateObject(o, new(o), errores, validateAllProperties: true);
+        Assert.Equal(valido, ok);
+    }
+}
