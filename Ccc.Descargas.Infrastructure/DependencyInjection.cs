@@ -27,7 +27,7 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<ICuentaCccRepository, CuentaCccRepository>();
 
-        // un carril por plataforma
+        // carriles de peticiones a CCC (Ccc:CarrilPor = Cuenta o Plataforma)
         services.AddSingleton<CarrilesCcc>();
 
         services.AddHttpClient<ICccClient, CccClient>((provider, client) =>
