@@ -149,7 +149,7 @@ internal sealed class CccClient(
         {
             int statusCode;
             string respuesta;
-            using (await carriles.EntrarAsync(cuenta.Plataforma, cancellationToken))
+            using (await carriles.EntrarAsync(cuenta, cancellationToken))
             {
                 (statusCode, respuesta) = await EnviarUnaVezAsync(cuenta.ClientId, recurso, data, cancellationToken);
             }

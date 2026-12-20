@@ -1,15 +1,28 @@
 using System.Collections.Concurrent;
+using Ccc.Descargas.Domain.Cuentas;
+using Microsoft.Extensions.Options;
 
 namespace Ccc.Descargas.Infrastructure.Ccc;
 
-// un carril por plataforma: CCC atiende una petición a la vez
-internal sealed class CarrilesCcc
+// carriles de peticiones a CCC: por cuenta (cada cuenta su fila) o por plataforma (una fila para todas las de esa plataforma).
+// CCC limita las peticiones simultáneas por cuenta (code 101); medido el 20/12/2026: 3 cuentas de CCC1 a la vez sin 101,
+// y con más de 2-3 de la misma cuenta responde 101
+internal sealed class CarrilesCcc(IOptions<CccOptions> options)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> carriles = new(StringComparer.OrdinalIgnoreCase);
 
-    public async Task<IDisposable> EntrarAsync(string plataforma, CancellationToken cancellationToken)
+    public Task<IDisposable> EntrarAsync(CuentaCcc cuenta, CancellationToken cancellationToken) =>
+        EntrarAsync(Llave(cuenta, options.Value.CarrilPor), cancellationToken);
+
+    public static string Llave(CuentaCcc cuenta, string carrilPor) =>
+        string.Equals(carrilPor, CccOptions.CarrilPorPlataforma, StringComparison.OrdinalIgnoreCase)
+            ? $"plataforma:{cuenta.Plataforma}"
+            : $"cuenta:{cuenta.ClientId}";
+
+    private async Task<IDisposable> EntrarAsync(string llave, CancellationToken cancellationToken)
     {
-        var carril = carriles.GetOrAdd(plataforma, _ => new SemaphoreSlim(1, 1));
+        var lugares = options.Value.ConsultasPorCarril;
+        var carril = carriles.GetOrAdd(llave, _ => new SemaphoreSlim(lugares, lugares));
         await carril.WaitAsync(cancellationToken);
         return new Salida(carril);
     }

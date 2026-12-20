@@ -17,6 +17,17 @@ public sealed class CccOptions
     [Range(1, 600)]
     public int EsperaOcupadoSegundos { get; init; } = 30;
 
+    public const string CarrilPorCuenta = "Cuenta";
+    public const string CarrilPorPlataforma = "Plataforma";
+
+    // Cuenta: cada cuenta su fila de peticiones; Plataforma: una fila para todas las cuentas de esa plataforma (como antes)
+    [Required, RegularExpression("(?i)^(Cuenta|Plataforma)$", ErrorMessage = "Ccc:CarrilPor debe ser Cuenta o Plataforma.")]
+    public string CarrilPor { get; init; } = CarrilPorCuenta;
+
+    // peticiones a la vez en cada carril (CCC responde 101 con más de 2-3 de la misma cuenta)
+    [Range(1, 3)]
+    public int ConsultasPorCarril { get; init; } = 1;
+
     [MinLength(1)]
     public Dictionary<string, CuentaCccOptions> Cuentas { get; init; } = [];
 }
