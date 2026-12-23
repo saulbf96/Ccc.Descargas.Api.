@@ -34,7 +34,8 @@ internal static partial class CccLlamadaMapper
             {
                 datosLead[columna] = Texto(propiedad.Value);
             }
-            else if (!CamposConocidos.Contains(propiedad.Name))
+            // un ref_str_* sin columna no se guarda: solo se conservan las columnas pedidas
+            else if (!CamposConocidos.Contains(propiedad.Name) && !propiedad.Name.StartsWith("ref_str_", StringComparison.Ordinal))
             {
                 extras[propiedad.Name] = JsonNode.Parse(propiedad.Value.GetRawText());
             }
