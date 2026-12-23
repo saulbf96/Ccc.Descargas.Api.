@@ -25,7 +25,7 @@ public class CccLlamadaMapperTests
     public void Quita_la_fecha_del_nombre_solo_si_es_una_fecha_valida(string campo, string columna) =>
         Assert.Equal(columna, CccLlamadaMapper.NombreColumna(campo));
 
-    private static Ccc.Descargas.Domain.Llamadas.Llamada Mapear(string extra) =>
+    private static Ccc.Descargas.Domain.Llamadas.Llamada Mapear(string extra, int clientId = 200929) =>
         CccLlamadaMapper.Mapear(JsonDocument.Parse($$"""
             {
               "call_id": 123, "call_direction": "outbound", "campaign_id": 5, "agent": "Ana",
@@ -34,10 +34,10 @@ public class CccLlamadaMapperTests
               "answer_datetime": null, "ref_str_PRED_28102026": "suceptible 1", "ref_str_SALDO_TOTAL": ""
               {{extra}}
             }
-            """).RootElement, 200929);
+            """).RootElement, clientId);
 
     [Fact]
-    public void Mapea_campos_fijos_y_ref_str_con_fecha_a_su_columna()
+    public void Mapea_campos_fijos_y_los_ref_str_sin_columna_no_se_guardan()
     {
         var l = Mapear("");
 
@@ -46,19 +46,31 @@ public class CccLlamadaMapperTests
         Assert.Equal(0.5m, l.DurationMins);
         Assert.Equal(new DateTime(2026, 10, 29, 12, 1, 2), l.StartDatetime);
         Assert.Null(l.AnswerDatetime);
-        Assert.Equal("suceptible 1", l.DatosLead["ref_str_PRED"]);
-        Assert.Equal("", l.DatosLead["ref_str_SALDO_TOTAL"]);   // el SP lo convierte en NULL
+        Assert.Empty(l.DatosLead);
         Assert.Null(l.CamposExtraJson);
     }
 
     [Fact]
-    public void Un_campo_nuevo_sin_columna_va_a_campos_extra_y_no_se_pierde()
+    public void Un_campo_nuevo_va_a_campos_extra_pero_un_ref_str_sin_columna_no()
     {
         var l = Mapear(""", "ref_str_NUEVO_CAMPO": "x", "campo_nuevo_ccc": 7""");
 
-        Assert.Contains("ref_str_NUEVO_CAMPO", l.CamposExtraJson);
+        Assert.DoesNotContain("ref_str_", l.CamposExtraJson);
         Assert.Contains("campo_nuevo_ccc", l.CamposExtraJson);
         Assert.DoesNotContain("ref_str_NUEVO_CAMPO", l.DatosLead.Keys);
+    }
+
+    [Fact]
+    public void Las_cuentas_con_ref_str_pedidos_los_conservan_en_su_columna()
+    {
+        var sem = Mapear(""", "ref_str_IDUNICO": "A1", "ref_str_NOMBRE": "x" """, 2520);
+        Assert.Equal("A1", Assert.Single(sem.DatosLead).Value);
+        Assert.Null(sem.CamposExtraJson);
+
+        var consu = Mapear(""", "ref_str_NOMBRE_28102026": "x", "ref_str_CLV": "" """, 2812);
+        Assert.Equal("x", consu.DatosLead["ref_str_NOMBRE"]);
+        Assert.Equal("", consu.DatosLead["ref_str_CLV"]);   // el SP lo convierte en NULL
+        Assert.Null(consu.CamposExtraJson);
     }
 
     [Fact]
